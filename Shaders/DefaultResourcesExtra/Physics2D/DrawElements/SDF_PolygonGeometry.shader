@@ -24,7 +24,7 @@
 // The above notice is included due to a significant portion of the following shader code
 // coming from Box2D.
 //
-// OPTIMIZED VERSION - Key improvements:
+// Key improvements:
 // - Loop unrolling for better GPU performance
 // - Reduced interpolator usage (84 bytes -> 52 bytes)
 // - Use of rcp() for hardware reciprocal
@@ -32,7 +32,9 @@
 // - Eliminated redundant array copies
 // - Better branching with early exit
 // - Packed boolean flags
-// - FIXED: Proper pixel size calculation for orthographic and perspective cameras
+// - Stroke width and anti-aliased edge derived per-pixel from fwidth() of the signed distance, keeping both a constant screen size even at shallow, foreshortened viewing angles
+// - Quad grown per-instance by the stroke plus one pixel of AA, per local axis at that axis's own screen-pixel density, so no thickness or viewing angle clips the stroke at the quad edge
+// - Quad sized per axis to the polygon's own reach, cutting wasted fragments on elongated polygons
 
 Shader "Hidden/Physics2D/SDF_PolygonGeometry"
 {
@@ -85,20 +87,15 @@ Shader "Hidden/Physics2D/SDF_PolygonGeometry"
                 float4 vertex   : POSITION;
             };
 
-            // OPTIMIZED: Reduced from 84 bytes to 52 bytes of interpolated data
-            // - Packed bools into uint
-            // - Used half precision for colors and scalar values
+            // The fragment reads its element straight from the buffer via the flat instance index, so only the SDF position crosses the stages.
+            // The position is in the element's local space, the same space the buffer points are in.
             struct fragInput
             {
-                float4 vertex       : SV_POSITION;
-                float4 position     : TEXCOORD0;
-                half4 color         : COLOR;
-                half4 fillColor     : FILLCOLOR;
-                half radius         : RADIUS;
-                half thickness      : THICKNESS;
-                uint flags          : FLAGS;  // pointCount (bits 0-3), drawOutline (bit 4), drawInterior (bit 5)
-                float2 points[8]    : POINTS;
-            }; 
+                float4 vertex                       : SV_POSITION;
+                float2 position                     : TEXCOORD0;
+                // A plain TEXCOORD semantic and the instance_index name: instance/INSTANCE is a reserved word in PSSL (PlayStation) in both positions.
+                nointerpolation uint instance_index : TEXCOORD1;
+            };
 
             struct polygonGeometryElement
             {
@@ -114,7 +111,7 @@ Shader "Hidden/Physics2D/SDF_PolygonGeometry"
                 float4 color;
             };
 
-            // OPTIMIZED: Use cbuffer for better constant packing
+            // Use cbuffer for better constant packing
             cbuffer ShaderConstants
             {
                 float thickness;
@@ -124,6 +121,24 @@ Shader "Hidden/Physics2D/SDF_PolygonGeometry"
 
             StructuredBuffer<polygonGeometryElement> element_buffer;
             float4x4 transform_plane_matrix;
+
+            // Projects a point in the element's 2D plane space through the active transform plane to clip space.
+            float4 projectToClip(float2 p, float depth)
+            {
+                float4 transformed = float4(p, depth, 1.0);
+                if (transform_plane == 3)
+                    transformed = mul(transform_plane_matrix, transformed);
+                else
+                    transformed = transformPlaneSwizzle(transformed, transform_plane);
+
+                return UnityObjectToClipPos(transformed);
+            }
+
+            // Screen position in pixels of a clip-space position.
+            float2 clipToScreenPixels(float4 clip_pos)
+            {
+                return (clip_pos.xy / clip_pos.w) * (_ScreenParams.xy * 0.5);
+            }
             
             fragInput vert(const vertexInput input, const uint instance_id: SV_InstanceID)
             {
@@ -131,39 +146,16 @@ Shader "Hidden/Physics2D/SDF_PolygonGeometry"
 
                 const polygonGeometryElement element = element_buffer[instance_id];
                 
-                // Frag position.
-                const float4 local_mesh_vertex = input.vertex;
-                output.position = local_mesh_vertex;
+                // Unit quad corner, independent of the mesh's authored extents; the fragment position is written once the quad is grown below.
+                const float2 unit_corner = sign(input.vertex.xy);
 
-                // Fill flags.
-                bool drawOutline = isOutlineFill(element.fillOptions);
-                bool drawInterior = isInteriorFill(element.fillOptions);
-                
-                // Color.
-                output.color = half4(element.color);
-                if (drawInterior)
-                {
-                    if (drawOutline)
-                        output.fillColor = half4(element.color.rgb, element.color.a * fillAlpha);
-                    else
-                        output.fillColor = half4(element.color);
-                }
-                else
-                {
-                    output.fillColor = half4(0, 0, 0, 0);
-                }
+                // The fragment reads the element's colors, fill options and points from the buffer itself.
+                output.instance_index = instance_id;
 
-                // Radius.
-                float radius = element.radius;
-
-                // Point Count.
+                const float radius = element.radius;
                 const int pointCount = element.pointCount;
                 
-                // OPTIMIZED: Pack flags into single uint
-                // bits 0-3: pointCount (0-8), bit 4: drawOutline, bit 5: drawInterior
-                output.flags = (pointCount & 0xF) | (drawOutline ? 0x10 : 0) | (drawInterior ? 0x20 : 0);
-                
-                // OPTIMIZED: Direct load without intermediate array
+                // Direct load without intermediate array
                 float2 points[8];
                 points[0] = element.points01.xy;
                 points[1] = element.points01.zw;
@@ -174,7 +166,7 @@ Shader "Hidden/Physics2D/SDF_PolygonGeometry"
                 points[6] = element.points67.xy;
                 points[7] = element.points67.zw;
 
-                // OPTIMIZED: Unrolled AABB computation
+                // Unrolled AABB computation
                 float2 lower = points[0];
                 float2 upper = points[0];
                 
@@ -188,72 +180,34 @@ Shader "Hidden/Physics2D/SDF_PolygonGeometry"
 
                 const float2 center = 0.5 * (lower + upper);
                 const float2 width = upper - lower;
-                const float max_width = max(width.x, width.y);
-
-                const float scale = radius + 0.5 * max_width;
-                const float inv_scale = rcp(scale);  // OPTIMIZED: Use hardware reciprocal
-
-                // OPTIMIZED: Direct transform to output, no intermediate array
-                [unroll]
-                for (int i = 0; i < 8; ++i)
-                {
-                    output.points[i] = inv_scale * (points[i] - center);
-                }
-                
-                // Scale radius as well.
-                radius = inv_scale * radius;
-                output.radius = half(radius);
 
                 // Scale up and transform quad to fit polygon.
                 const float4 xf = element.transform;
                 const float c = xf.z;
                 const float s = xf.w;
-                const float2 p = (local_mesh_vertex.xy * scale.xx) + center;
-                const float2 p_rot = float2((c * p.x - s * p.y) + xf.x, (s * p.x + c * p.y) + xf.y);
 
-                // Calculate transformed (plane) vertex.
-                float4 transformed = float4(p_rot.xy, element.depth, local_mesh_vertex.w);
-                if (transform_plane == 3)
-                    transformed = mul(transform_plane_matrix, transformed);
-                else
-                    transformed = transformPlaneSwizzle(transformed, transform_plane);
-                
-                // Get clip position first
-                float4 clipPos = UnityObjectToClipPos(transformed);
-                
-                float pixel_size;
-                float pixel_scaling;
-                if (unity_OrthoParams.w == 1.0f) // Orthographic
-                {
-                    // For orthographic projection, pixel size is constant
-                    // unity_OrthoParams.x is the camera's orthographic size (half-height)
-                    pixel_size = unity_OrthoParams.x / (_ScreenParams.y * 0.5);
+                // Project the polygon center: the per-axis pixel densities below need its screen position.
+                const float2 world_center = float2((c * center.x - s * center.y) + xf.x, (s * center.x + c * center.y) + xf.y);
+                const float2 screen_center = clipToScreenPixels(projectToClip(world_center, element.depth));
 
-                    // No scaling.
-                    pixel_scaling = 1.0f / 1.2f;
-                }
-                else // Perspective
-                {
-                    // For perspective, pixel size increases with distance from camera
-                    // clipPos.w is the view-space depth (distance from camera)
-                    // UNITY_MATRIX_P[1][1] is 1/tan(fov/2) for vertical FOV
-                    pixel_size = abs(clipPos.w / (_ScreenParams.y * UNITY_MATRIX_P[1][1] * 0.5));
+                // Screen-pixel density along each local axis, stepping the polygon's own half-extent: a shallow viewing angle foreshortens an axis, so covering the stroke's screen pixels there takes a larger margin in local units.
+                // Perspective makes the near side of a shape denser than the far side, so sample both signed directions and keep the smaller density.
+                const float2 half_extent = 0.5 * width + radius;
+                const float2 axis_step = max(half_extent, 1e-5);
+                const float2 step_x = float2(c, s) * axis_step.x;
+                const float2 step_y = float2(-s, c) * axis_step.y;
+                const float density_x = min(length(clipToScreenPixels(projectToClip(world_center + step_x, element.depth)) - screen_center), length(clipToScreenPixels(projectToClip(world_center - step_x, element.depth)) - screen_center)) / axis_step.x;
+                const float density_y = min(length(clipToScreenPixels(projectToClip(world_center + step_y, element.depth)) - screen_center), length(clipToScreenPixels(projectToClip(world_center - step_y, element.depth)) - screen_center)) / axis_step.y;
 
-                    // Mesh extents scaling.
-                    pixel_scaling = 1.2f;
-                }
+                // Grow the quad by the stroke half-width plus a pixel of anti-aliasing, per axis at that axis's own pixel density; the density floor keeps the exactly-edge-on case finite.
+                const float margin_pixels = max(0.5 * thickness, 0.5) + 1.0;
+                const float2 margin = margin_pixels / max(float2(density_x, density_y), 1e-4);
+                const float2 corner = center + unit_corner * (half_extent + margin);
+                output.position = corner;
 
-                // Thickness.
-                // When transform_plane == 3 the matrix may encode a world-space scale that
-                // changes the apparent size of the geometry.  Compensate by dividing it back
-                // out so the normalised-quad thickness stays constant.
-                const float matrix_scale = (transform_plane == 3)
-                    ? 0.5 * (length(transform_plane_matrix[0].xyz) + length(transform_plane_matrix[1].xyz))
-                    : 1.0;
-                output.thickness = half(thickness * (pixel_size / (scale * matrix_scale)) * pixel_scaling);
-
-                // Transformed vertex.
-                output.vertex = clipPos;
+                // Transform the grown corner.
+                const float2 p_rot = float2((c * corner.x - s * corner.y) + xf.x, (s * corner.x + c * corner.y) + xf.y);
+                output.vertex = projectToClip(p_rot, element.depth);
 
                 return output;
             }
@@ -263,7 +217,7 @@ Shader "Hidden/Physics2D/SDF_PolygonGeometry"
                 return v1.x * v2.y - v1.y * v2.x;
             }
 
-            // OPTIMIZED: Unrolled loop, hardware reciprocal, combined operations
+            // Unrolled loop, hardware reciprocal, combined operations
             float sdConvexPolygon(in float2 p, in float2 v[8], in int count)
             {
                 // Initial squared distance
@@ -285,17 +239,17 @@ Shader "Hidden/Physics2D/SDF_PolygonGeometry"
                     const float we = dot(w, e);
                     const float ee = dot(e, e);
                     
-                    // OPTIMIZED: Use hardware reciprocal instead of division
+                    // Use hardware reciprocal instead of division
                     const float inv_ee = rcp(ee);
                     const float2 b = w - e * clamp(we * inv_ee, 0.0, 1.0);
                     const float bb = dot(b, b);
 
-                    // OPTIMIZED: Combined min operation
+                    // Combined min operation
                     d = min(d, bb);
 
                     // If the query point is outside any edge then it is outside the entire polygon.
                     // This depends on the CCW winding order of points.
-                    // OPTIMIZED: Conditional assignment without branching
+                    // Conditional assignment without branching
                     const float s = cross2d(w, e);
                     side = (s >= 0.0) ? 1.0 : side;
                 }
@@ -303,7 +257,7 @@ Shader "Hidden/Physics2D/SDF_PolygonGeometry"
                 return side * sqrt(d);
             }
 
-            // OPTIMIZED: Use hardware reciprocal
+            // Use hardware reciprocal
             float4 blend_colors(float4 front, float4 back)
             {
                 const float3 c_src = front.rgb;
@@ -314,7 +268,7 @@ Shader "Hidden/Physics2D/SDF_PolygonGeometry"
                 float3 c_out = c_src * alpha_src + c_dst * alpha_dst * (1.0 - alpha_src);
                 float alpha_out = alpha_src + alpha_dst * (1.0 - alpha_src);
                 
-                // OPTIMIZED: Use rcp instead of division
+                // Use rcp instead of division
                 const float inv_alpha = rcp(alpha_out);
                 c_out = c_out * inv_alpha;
 
@@ -323,31 +277,51 @@ Shader "Hidden/Physics2D/SDF_PolygonGeometry"
             
             half4 frag(fragInput input) : SV_Target
             {
-                // OPTIMIZED: Unpack flags
-                const int pointCount = input.flags & 0xF;
-                const bool drawOutline = (input.flags & 0x10) != 0;
-                const bool drawInterior = (input.flags & 0x20) != 0;
-                
-                const float dw = sdConvexPolygon(input.position, input.points, pointCount);
+                // Every pixel of an instance reads the same buffer element, so the load is served from cache.
+                const polygonGeometryElement element = element_buffer[input.instance_index];
 
-                const float radius = input.radius;
-                const float thickness = input.thickness;
+                const int pointCount = element.pointCount;
+                const bool drawOutline = isOutlineFill(element.fillOptions);
+                const bool drawInterior = isInteriorFill(element.fillOptions);
 
-                // OPTIMIZED: Use clip for better GPU scheduling
-                clip(radius + thickness - dw);
+                // Direct load without intermediate array
+                float2 points[8];
+                points[0] = element.points01.xy;
+                points[1] = element.points01.zw;
+                points[2] = element.points23.xy;
+                points[3] = element.points23.zw;
+                points[4] = element.points45.xy;
+                points[5] = element.points45.zw;
+                points[6] = element.points67.xy;
+                points[7] = element.points67.zw;
 
-                // If filled, roll the fill alpha down at the border.
+                const float dw = sdConvexPolygon(input.position, points, pointCount);
+
+                const float radius = element.radius;
+
+                // Screen-space derivative of the distance field: one screen pixel expressed in distance-field units at this pixel. Deriving the stroke width and its anti-aliased edge from this keeps both a constant screen size even under a foreshortened, shallow viewing angle, where a single screen pixel covers an anisotropic footprint in local space.
+                const float fw = max(fwidth(dw), 1e-5);
+
+                // Stroke half-width in screen pixels, floored at half a pixel so a hairline stays a solid pixel wide.
+                const float halfwidth = max(0.5 * thickness, 0.5) * fw;
+
+                // Reject pixels beyond the stroke's outer anti-aliased edge.
+                clip(radius + halfwidth + fw - dw);
+
+                const half4 color = half4(element.color);
+
+                // If filled, fill the interior with one pixel of anti-aliasing at the edge; the fill is the instance color, faded by fillAlpha when an outline distinguishes it.
                 half4 interior = half4(0, 0, 0, 0);
                 if (drawInterior)
-                    interior = half4(input.fillColor.rgb, input.fillColor.a * smoothstep(radius + thickness, radius, dw));
+                {
+                    const half fill_alpha = drawOutline ? half(color.a * fillAlpha) : color.a;
+                    interior = half4(color.rgb, fill_alpha * saturate((radius - dw) / fw + 0.5));
+                }
 
-                // Roll the border alpha down from 1 to 0 across the border thickness.
+                // Solid stroke core with one pixel of anti-aliasing at the stroke edge (a coverage approximation).
                 half4 outline = half4(0, 0, 0, 0);
                 if (drawOutline)
-                {
-                    const half4 outline_color = input.color;
-                    outline = half4(outline_color.rgb, outline_color.a * smoothstep(thickness, 0.0, abs(dw - radius)));
-                }
+                    outline = half4(color.rgb, color.a * saturate((halfwidth - abs(dw - radius)) / fw + 0.5));
 
                 return blend_colors(outline, interior);
             }

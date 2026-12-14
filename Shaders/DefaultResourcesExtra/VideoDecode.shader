@@ -12,6 +12,7 @@ Shader "Hidden/VideoDecode"
     CGINCLUDE
 
         #include "UnityCG.cginc"
+        #include "UnityColorGamut.cginc"
 
         sampler2D _MainTex;
         sampler2D _SecondTex;
@@ -20,13 +21,24 @@ Shader "Hidden/VideoDecode"
         float4 _MainTex_ST;
 
         float4x4 _MatrixColorConversion;
+        
+        float  _Exposure; // 1.0 / (PaperWhite in Nits)
 
-        inline fixed4 AdjustForColorSpace(fixed4 color)
+        inline fixed4 AdjustForColorSpaceFromGamma(fixed4 color)
         {
 #if defined(UNITY_COLORSPACE_GAMMA) || !defined(ADJUST_TO_LINEARSPACE)
             return color;
 #else
             return fixed4(GammaToLinearSpace(color.rgb), color.a);
+#endif
+        }
+
+        inline fixed4 AdjustForColorSpaceFromLinear(fixed4 color)
+        {
+#if defined(ADJUST_TO_LINEARSPACE)
+            return color;
+#else
+            return IsGammaSpace() ? fixed4(LinearToGammaSpace(color.rgb), color.a) : color;
 #endif
         }
 
@@ -68,7 +80,7 @@ Shader "Hidden/VideoDecode"
             y.g = y1 - 0.390625 * u - 0.8125 * v + 0.53137;
             y.b = y1 + 1.984375 * u - 1.06862;
 
-            return AdjustForColorSpace(fixed4(y.rgb, 1.0));
+            return AdjustForColorSpaceFromGamma(fixed4(y.rgb, 1.0));
         }
 
         fixed4 fragmentNV12RGBOne(v2f i) : SV_Target
@@ -80,7 +92,7 @@ Shader "Hidden/VideoDecode"
                                     dot(float3(_MatrixColorConversion[1][0], _MatrixColorConversion[1][1], _MatrixColorConversion[1][2]), yCbCr),
                                     dot(float3(_MatrixColorConversion[2][0], _MatrixColorConversion[2][1], _MatrixColorConversion[2][2]), yCbCr),
                                     1.0f );
-            return AdjustForColorSpace(result);
+            return AdjustForColorSpaceFromGamma(result);
         }
 
         fixed4 fragmentNV12RGBA(v2f i) : SV_Target
@@ -101,7 +113,7 @@ Shader "Hidden/VideoDecode"
                                    y1 + 1.984375 * u - 1.06862,
                                    1.15625 * (a - 0.062745));
 
-            return AdjustForColorSpace(result);
+            return AdjustForColorSpaceFromGamma(result);
         }
 
         fixed4 fragmentP010RGBOne(v2f i) : SV_Target
@@ -117,7 +129,7 @@ Shader "Hidden/VideoDecode"
                                     dot(float3(1.1644f, 2.1124f, 0.0f), yCbCr),
                                     1.0f);
 
-            return AdjustForColorSpace(result);
+            return AdjustForColorSpaceFromGamma(result);
         }
 
         fixed4 fragmentRGB_FullAlpha(v2f i) : SV_Target
@@ -131,7 +143,7 @@ Shader "Hidden/VideoDecode"
             y.r = y1 + 1.59375 * v - 0.87254;
             y.g = y1 - 0.390625 * u - 0.8125 * v + 0.53137;
             y.b = y1 + 1.984375 * u - 1.06862;
-            return AdjustForColorSpace(fixed4(y.rgb, a));
+            return AdjustForColorSpaceFromGamma(fixed4(y.rgb, a));
         }
 
         fixed4 fragmentRGBA(v2f i) : SV_Target
@@ -145,7 +157,7 @@ Shader "Hidden/VideoDecode"
             y.r = y1 + 1.59375 * v - 0.87254;
             y.g = y1 - 0.390625 * u - 0.8125 * v + 0.53137;
             y.b = y1 + 1.984375 * u - 1.06862;
-            return AdjustForColorSpace(fixed4(y.rgb, 1.15625*(a - 0.062745)));
+            return AdjustForColorSpaceFromGamma(fixed4(y.rgb, 1.15625*(a - 0.062745)));
         }
 
         fixed4 fragmentRGBASplit(v2f i) : SV_Target
@@ -153,13 +165,45 @@ Shader "Hidden/VideoDecode"
             float2 tc = float2(0.5f * i.texcoord.x, i.texcoord.y);
             fixed4 col = tex2D(_MainTex, tc);
             fixed a = tex2D(_MainTex, float2(tc.x + 0.5f, tc.y)).g;
-            return AdjustForColorSpace(fixed4(col.rgb, a));
+            return AdjustForColorSpaceFromGamma(fixed4(col.rgb, a));
         }
 
         fixed4 fragmentRGBANormal(v2f i) : SV_Target
         {
             fixed4 col = tex2D(_MainTex, i.texcoord);
-            return AdjustForColorSpace(col.rgba);
+            return AdjustForColorSpaceFromGamma(col.rgba);
+        }
+
+        float3 ConvertBT2020PQToSRGBLinear(float3 col)
+        {
+            // Unapply the ST.2084 (PQ) curve to the scene.
+            const float st2084max = 10000.0;
+            float3 linearNits = ST2084ToLinear(col) * st2084max;
+
+            // Trasform color space
+            float3 srgbLinear = mul(Rec2020ToRec709, linearNits);
+            
+            // Scale paper white to 1.0
+            float3 srgbScaled = srgbLinear * _Exposure;
+            return srgbScaled;
+        }
+
+        float4 fragmentRgbaHdr10 (v2f i) : SV_Target
+        {
+            float4 col = tex2D(_MainTex, i.texcoord);
+            float3 srgb = ConvertBT2020PQToSRGBLinear(col.rgb);
+            
+            return AdjustForColorSpaceFromLinear(float4(srgb, col.a));
+        }
+
+        float4 fragmentRgbaHdr10Split (v2f i) : SV_Target
+        {
+            float2 tc = float2(0.5f * i.texcoord.x, i.texcoord.y);
+            float3 col = tex2D(_MainTex, tc).rgb;
+            fixed a = tex2D(_MainTex, float2(tc.x + 0.5f, tc.y)).g;
+            float3 srgb = ConvertBT2020PQToSRGBLinear(col.rgb);
+
+            return AdjustForColorSpaceFromLinear(float4(srgb, a));
         }
 
     ENDCG
@@ -254,6 +298,30 @@ Shader "Hidden/VideoDecode"
             #pragma vertex vertexFlip
             #pragma fragment fragmentP010RGBOne
             ENDCG
+        }
+        
+        Pass
+        {
+            Name "Flip_RGBA_HDR10"
+            ZTest Always Cull Off ZWrite Off Blend Off
+            CGPROGRAM
+            #pragma vertex vertexFlip
+            #pragma fragment fragmentRgbaHdr10
+            #pragma multi_compile_local _ ADJUST_TO_LINEARSPACE
+            ENDCG
+
+        }
+
+        Pass
+        {
+            Name "Flip_RGBASplit_HDR10"
+            ZTest Always Cull Off ZWrite Off Blend Off
+            CGPROGRAM
+            #pragma vertex vertexFlip
+            #pragma fragment fragmentRgbaHdr10Split
+            #pragma multi_compile_local _ ADJUST_TO_LINEARSPACE
+            ENDCG
+
         }
     }
 

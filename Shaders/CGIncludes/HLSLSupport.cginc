@@ -352,6 +352,7 @@ min16float4 texCUBEproj(samplerCUBE_h s, in float4 t)   { return texCUBE(s, t.xy
 #define SAMPLER_UNIFORM
 #endif
 
+// Backends listed here unconditionally emit `cbuffer` blocks. This list is mirrored by the engine's per-backend caps for runtime use — keep them aligned when adding new backends.
 #if defined(SHADER_API_D3D11) || defined(UNITY_ENABLE_CBUFFER) || defined(SHADER_API_PSSL) || defined(SHADER_API_METAL)
 #define CBUFFER_START(name) cbuffer name {
 #define CBUFFER_END };

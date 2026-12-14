@@ -18,6 +18,7 @@ SubShader {
         #pragma vertex vert
         #pragma fragment frag
         #pragma target 2.0
+        #pragma multi_compile_fragment _ PRE_EXPOSE_SKY
 
         #include "UnityCG.cginc"
 
@@ -26,6 +27,9 @@ SubShader {
         half4 _Tint;
         half _Exposure;
         float _Rotation;
+#ifdef PRE_EXPOSE_SKY
+        sampler2D _ExposureMultiplierTexture;
+#endif // PRE_EXPOSE_SKY
 
         float3 RotateAroundYInDegrees (float3 vertex, float degrees)
         {
@@ -62,6 +66,9 @@ SubShader {
         {
             half4 tex = texCUBE (_Tex, i.texcoord);
             half3 c = DecodeHDR (tex, _Tex_HDR);
+#ifdef PRE_EXPOSE_SKY
+            c *= tex2D(_ExposureMultiplierTexture, float2(0, 0)).x;
+#endif // PRE_EXPOSE_SKY
             c = c * _Tint.rgb * unity_ColorSpaceDouble.rgb;
             c *= _Exposure;
             return half4(c, 1);

@@ -51,7 +51,7 @@
 #pragma kernel batchMainInPlace SKIN_BONESFORVERT=4 SKIN_NORM SKIN_TANG BATCH_SKIN_IN_PLACE
 
 #include "HLSLSupport.cginc"
-#include "Internal-Skinning-Util.cginc"
+#include_with_pragmas "Internal/Internal-Skinning-Util.cginc"
 
 #define SKIN_BATCH_SIZE 5
 #define SKIN_IN_PLACE_BATCH_SIZE 7
