@@ -27,6 +27,7 @@ SubShader {
         #include "Lighting.cginc"
 
         #pragma multi_compile_local _SUNDISK_NONE _SUNDISK_SIMPLE _SUNDISK_HIGH_QUALITY
+        #pragma multi_compile_vertex _ PRE_EXPOSE_SKY
 
         uniform half _Exposure;     // HDR exposure
         uniform half3 _GroundColor;
@@ -34,7 +35,9 @@ SubShader {
         uniform half _SunSizeConvergence;
         uniform half3 _SkyTint;
         uniform half _AtmosphereThickness;
-
+    #ifdef PRE_EXPOSE_SKY
+        sampler2D _ExposureMultiplierTexture;
+    #endif // PRE_EXPOSE_SKY
     #if defined(UNITY_COLORSPACE_GAMMA)
         #define GAMMA 2
         #define COLOR_2_GAMMA(color) color
@@ -324,6 +327,15 @@ SubShader {
                 OUT.sunColor= sqrt(OUT.sunColor);
             #endif
         #endif
+
+#ifdef PRE_EXPOSE_SKY
+            float preExposureMultiplier = tex2Dlod(_ExposureMultiplierTexture, float4(0,0,0,0)).x;
+            OUT.groundColor *= preExposureMultiplier;
+            OUT.skyColor    *= preExposureMultiplier;
+            #if SKYBOX_SUNDISK != SKYBOX_SUNDISK_NONE
+            OUT.sunColor    *= preExposureMultiplier;
+            #endif
+#endif // PRE_EXPOSE_SKY
 
             return OUT;
         }

@@ -23,6 +23,7 @@ SubShader {
         #pragma fragment frag
         #pragma target 2.0
         #pragma multi_compile_local __ _MAPPING_6_FRAMES_LAYOUT
+        #pragma multi_compile_fragment _ PRE_EXPOSE_SKY
 
         #include "UnityCG.cginc"
 
@@ -37,6 +38,9 @@ SubShader {
         int _ImageType;
         int _Layout;
 #endif
+#ifdef PRE_EXPOSE_SKY
+        sampler2D _ExposureMultiplierTexture;
+#endif // PRE_EXPOSE_SKY
 
 #ifndef _MAPPING_6_FRAMES_LAYOUT
         inline float2 ToRadialCoords(float3 coords)
@@ -194,6 +198,9 @@ SubShader {
 
             half4 tex = tex2D (_MainTex, tc);
             half3 c = DecodeHDR (tex, _MainTex_HDR);
+#ifdef PRE_EXPOSE_SKY
+            c *= tex2D(_ExposureMultiplierTexture, float2(0, 0)).x;
+#endif // PRE_EXPOSE_SKY
             c = c * _Tint.rgb * unity_ColorSpaceDouble.rgb;
             c *= _Exposure;
             return half4(c, 1);

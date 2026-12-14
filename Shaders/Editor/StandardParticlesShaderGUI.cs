@@ -38,56 +38,56 @@ namespace UnityEditor
 
         private static class Styles
         {
-            public static GUIContent albedoText = EditorGUIUtility.TrTextContent("Albedo", "Albedo (RGB) and Transparency (A).");
-            public static GUIContent alphaCutoffText = EditorGUIUtility.TrTextContent("Alpha Cutoff", "Threshold for alpha cutoff.");
-            public static GUIContent metallicMapText = EditorGUIUtility.TrTextContent("Metallic", "Metallic (R) and Smoothness (A).");
-            public static GUIContent smoothnessText = EditorGUIUtility.TrTextContent("Smoothness", "Smoothness value.");
-            public static GUIContent smoothnessScaleText = EditorGUIUtility.TrTextContent("Smoothness", "Smoothness scale factor.");
-            public static GUIContent normalMapText = EditorGUIUtility.TrTextContent("Normal Map", "Normal Map.");
-            public static GUIContent emissionText = EditorGUIUtility.TrTextContent("Color", "Emission (RGB).");
+            public static readonly GUIContent albedoText = L10n.TextContent("Albedo", "Albedo (RGB) and Transparency (A).", null, null);
+            public static readonly GUIContent alphaCutoffText = L10n.TextContent("Alpha Cutoff", "Threshold for alpha cutoff.", null, null);
+            public static readonly GUIContent metallicMapText = L10n.TextContent("Metallic", "Metallic (R) and Smoothness (A).", null, null);
+            public static readonly GUIContent smoothnessText = L10n.TextContent("Smoothness", "Smoothness value.", null, null);
+            public static readonly GUIContent smoothnessScaleText = L10n.TextContent("Smoothness", "Smoothness scale factor.", null, null);
+            public static readonly GUIContent normalMapText = L10n.TextContent("Normal Map", "Normal Map.", null, null);
+            public static readonly GUIContent emissionText = L10n.TextContent("Color", "Emission (RGB).", null, null);
 
-            public static GUIContent renderingMode = EditorGUIUtility.TrTextContent("Rendering Mode", "Determines the transparency and blending method for drawing the object to the screen.");
-            public static GUIContent[] blendNames = Array.ConvertAll(Enum.GetNames(typeof(BlendMode)), item => new GUIContent(item));
+            public static readonly GUIContent renderingMode = L10n.TextContent("Rendering Mode", "Determines the transparency and blending method for drawing the object to the screen.", null, null);
+            public static readonly GUIContent[] blendNames = Array.ConvertAll(Enum.GetNames(typeof(BlendMode)), item => new GUIContent(item));
 
-            public static GUIContent colorMode = EditorGUIUtility.TrTextContent("Color Mode", "Determines the blending mode between the particle color and the texture albedo.");
-            public static GUIContent[] colorNames = Array.ConvertAll(Enum.GetNames(typeof(ColorMode)), item => new GUIContent(item));
+            public static readonly GUIContent colorMode = L10n.TextContent("Color Mode", "Determines the blending mode between the particle color and the texture albedo.", null, null);
+            public static readonly GUIContent[] colorNames = Array.ConvertAll(Enum.GetNames(typeof(ColorMode)), item => new GUIContent(item));
 
-            public static GUIContent flipbookBlending = EditorGUIUtility.TrTextContent("Flip-Book Frame Blending", "Enables blending between the frames of animated texture sheets.");
-            public static GUIContent twoSidedEnabled = EditorGUIUtility.TrTextContent("Two Sided", "Render both front and back faces of the particle geometry.");
+            public static readonly GUIContent flipbookBlending = L10n.TextContent("Flip-Book Frame Blending", "Enables blending between the frames of animated texture sheets.", null, null);
+            public static readonly GUIContent twoSidedEnabled = L10n.TextContent("Two Sided", "Render both front and back faces of the particle geometry.", null, null);
 
-            public static GUIContent distortionEnabled = EditorGUIUtility.TrTextContent("Distortion", "Use a grab pass and normal map to simulate refraction.");
-            public static GUIContent distortionStrengthText = EditorGUIUtility.TrTextContent("Strength", "Distortion Strength.");
-            public static GUIContent distortionBlendText = EditorGUIUtility.TrTextContent("Blend", "Weighting between albedo and grab pass.");
+            public static readonly GUIContent distortionEnabled = L10n.TextContent("Distortion", "Use a grab pass and normal map to simulate refraction.", null, null);
+            public static readonly GUIContent distortionStrengthText = L10n.TextContent("Strength", "Distortion Strength.", null, null);
+            public static readonly GUIContent distortionBlendText = L10n.TextContent("Blend", "Weighting between albedo and grab pass.", null, null);
 
-            public static GUIContent softParticlesEnabled = EditorGUIUtility.TrTextContent("Soft Particles", "Fade out particle geometry when it gets close to the surface of objects written into the depth buffer.");
-            public static GUIContent softParticlesNearFadeDistanceText = EditorGUIUtility.TrTextContent("Near fade", "Soft Particles near fade distance.");
-            public static GUIContent softParticlesFarFadeDistanceText = EditorGUIUtility.TrTextContent("Far fade", "Soft Particles far fade distance.");
+            public static readonly GUIContent softParticlesEnabled = L10n.TextContent("Soft Particles", "Fade out particle geometry when it gets close to the surface of objects written into the depth buffer.", null, null);
+            public static readonly GUIContent softParticlesNearFadeDistanceText = L10n.TextContent("Near fade", "Soft Particles near fade distance.", null, null);
+            public static readonly GUIContent softParticlesFarFadeDistanceText = L10n.TextContent("Far fade", "Soft Particles far fade distance.", null, null);
 
-            public static GUIContent cameraFadingEnabled = EditorGUIUtility.TrTextContent("Camera Fading", "Fade out particle geometry when it gets close to the camera.");
-            public static GUIContent cameraNearFadeDistanceText = EditorGUIUtility.TrTextContent("Near fade", "Camera near fade distance.");
-            public static GUIContent cameraFarFadeDistanceText = EditorGUIUtility.TrTextContent("Far fade", "Camera far fade distance.");
+            public static readonly GUIContent cameraFadingEnabled = L10n.TextContent("Camera Fading", "Fade out particle geometry when it gets close to the camera.", null, null);
+            public static readonly GUIContent cameraNearFadeDistanceText = L10n.TextContent("Near fade", "Camera near fade distance.", null, null);
+            public static readonly GUIContent cameraFarFadeDistanceText = L10n.TextContent("Far fade", "Camera far fade distance.", null, null);
 
-            public static GUIContent emissionEnabled = EditorGUIUtility.TrTextContent("Emission");
+            public static readonly GUIContent emissionEnabled = L10n.TextContent("Emission", null, null, null);
 
-            public static GUIContent blendingOptionsText = EditorGUIUtility.TrTextContent("Blending Options");
-            public static GUIContent mainOptionsText = EditorGUIUtility.TrTextContent("Main Options");
-            public static GUIContent mapsOptionsText = EditorGUIUtility.TrTextContent("Maps");
-            public static GUIContent advancedText = EditorGUIUtility.TrTextContent("Advanced Options");
-            public static GUIContent requiredVertexStreamsText = EditorGUIUtility.TrTextContent("Required Vertex Streams");
+            public static readonly GUIContent blendingOptionsText = L10n.TextContent("Blending Options", null, null, null);
+            public static readonly GUIContent mainOptionsText = L10n.TextContent("Main Options", null, null, null);
+            public static readonly GUIContent mapsOptionsText = L10n.TextContent("Maps", null, null, null);
+            public static readonly GUIContent advancedText = L10n.TextContent("Advanced Options", null, null, null);
+            public static readonly GUIContent requiredVertexStreamsText = L10n.TextContent("Required Vertex Streams", null, null, null);
 
-            public static GUIContent streamPositionText = EditorGUIUtility.TrTextContent("Position (POSITION.xyz)");
-            public static GUIContent streamNormalText = EditorGUIUtility.TrTextContent("Normal (NORMAL.xyz)");
-            public static GUIContent streamColorText = EditorGUIUtility.TrTextContent("Color (COLOR.xyzw)");
-            public static GUIContent streamColorInstancedText = EditorGUIUtility.TrTextContent("Color (INSTANCED0.xyzw)");
-            public static GUIContent streamUVText = EditorGUIUtility.TrTextContent("UV (TEXCOORD0.xy)");
-            public static GUIContent streamUV2Text = EditorGUIUtility.TrTextContent("UV2 (TEXCOORD0.zw)");
-            public static GUIContent streamAnimBlendText = EditorGUIUtility.TrTextContent("AnimBlend (TEXCOORD1.x)");
-            public static GUIContent streamAnimFrameText = EditorGUIUtility.TrTextContent("AnimFrame (INSTANCED1.x)");
-            public static GUIContent streamTangentText = EditorGUIUtility.TrTextContent("Tangent (TANGENT.xyzw)");
+            public static readonly GUIContent streamPositionText = L10n.TextContent("Position (POSITION.xyz)", null, null, null);
+            public static readonly GUIContent streamNormalText = L10n.TextContent("Normal (NORMAL.xyz)", null, null, null);
+            public static readonly GUIContent streamColorText = L10n.TextContent("Color (COLOR.xyzw)", null, null, null);
+            public static readonly GUIContent streamColorInstancedText = L10n.TextContent("Color (INSTANCED0.xyzw)", null, null, null);
+            public static readonly GUIContent streamUVText = L10n.TextContent("UV (TEXCOORD0.xy)", null, null, null);
+            public static readonly GUIContent streamUV2Text = L10n.TextContent("UV2 (TEXCOORD0.zw)", null, null, null);
+            public static readonly GUIContent streamAnimBlendText = L10n.TextContent("AnimBlend (TEXCOORD1.x)", null, null, null);
+            public static readonly GUIContent streamAnimFrameText = L10n.TextContent("AnimFrame (INSTANCED1.x)", null, null, null);
+            public static readonly GUIContent streamTangentText = L10n.TextContent("Tangent (TANGENT.xyzw)", null, null, null);
 
-            public static GUIContent streamApplyToAllSystemsText = EditorGUIUtility.TrTextContent("Apply to Systems", "Apply the vertex stream layout to all Particle Systems using this material");
+            public static readonly GUIContent streamApplyToAllSystemsText = L10n.TextContent("Apply to Systems", "Apply the vertex stream layout to all Particle Systems using this material", null, null);
 
-            public static string undoApplyCustomVertexStreams = L10n.Tr("Apply custom vertex streams from material");
+            public static readonly string undoApplyCustomVertexStreams = L10n.Tr("Apply custom vertex streams from material", null);
         }
 
         MaterialProperty blendMode = null;
@@ -539,9 +539,9 @@ namespace UnityEditor
             // Set the streams on all systems using this material
             if (GUILayout.Button(Styles.streamApplyToAllSystemsText, EditorStyles.miniButton, GUILayout.ExpandWidth(false)))
             {
-#pragma warning disable UA2001 // The Banned API Analyzer produces compile errors for any new Linq code. This pre-existing usage has been suppressed, but should be rewritten if possible.
+#pragma warning disable UAC2001 // Avoid Linq
                 Undo.RecordObjects(m_RenderersUsingThisMaterial.Where(r => r != null).ToArray(), Styles.undoApplyCustomVertexStreams);
-#pragma warning restore UA2001
+#pragma warning restore UAC2001
 
                 foreach (ParticleSystemRenderer renderer in m_RenderersUsingThisMaterial)
                 {
@@ -584,29 +584,29 @@ namespace UnityEditor
 
         private static bool CompareVertexStreams(IReadOnlyList<ParticleSystemVertexStream> a, IReadOnlyList<ParticleSystemVertexStream> b)
         {
-#pragma warning disable UA2001 // The Banned API Analyzer produces compile errors for any new Linq code. This pre-existing usage has been suppressed, but should be rewritten if possible.
+#pragma warning disable UAC2001 // Avoid Linq
             var differenceA = a.Except(b);
-#pragma warning restore UA2001
-#pragma warning disable UA2001 // The Banned API Analyzer produces compile errors for any new Linq code. This pre-existing usage has been suppressed, but should be rewritten if possible.
+#pragma warning restore UAC2001
+#pragma warning disable UAC2001 // Avoid Linq
             var differenceB = b.Except(a);
-#pragma warning restore UA2001
-#pragma warning disable UA2001 // The Banned API Analyzer produces compile errors for any new Linq code. This pre-existing usage has been suppressed, but should be rewritten if possible.
+#pragma warning restore UAC2001
+#pragma warning disable UAC2001 // Avoid Linq
             var difference = differenceA.Union(differenceB).Distinct();
-#pragma warning restore UA2001
+#pragma warning restore UAC2001
 
-#pragma warning disable UA2002 // The Banned API Analyzer produces compile errors for any new Linq code. This pre-existing usage has been suppressed, but should be rewritten if possible.
+#pragma warning disable UAC2002 // Avoid Linq
             if (!difference.Any())
-#pragma warning restore UA2002
+#pragma warning restore UAC2002
                 return true;
 
             // If normals are the only difference, ignore them, because the default particle streams include normals, to make it easy for users to switch between lit and unlit
-#pragma warning disable UA2005 // The Banned API Analyzer produces compile errors for any new Linq code. This pre-existing usage has been suppressed, but should be rewritten if possible.
+#pragma warning disable UAC2005 // Avoid Linq
             if (difference.Count() == 1)
-#pragma warning restore UA2005
+#pragma warning restore UAC2005
             {
-#pragma warning disable UA2010 // The Banned API Analyzer produces compile errors for any new Linq code. This pre-existing usage has been suppressed, but should be rewritten if possible.
+#pragma warning disable UAC2010 // Avoid Linq
                 if (difference.First() == ParticleSystemVertexStream.Normal)
-#pragma warning restore UA2010
+#pragma warning restore UAC2010
                     return true;
             }
 

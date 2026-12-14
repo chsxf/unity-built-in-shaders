@@ -24,14 +24,16 @@
 // The above notice is included due to a significant portion of the following shader code
 // coming from Box2D.
 //
-// OPTIMIZED VERSION - Key improvements:
+// Key improvements:
 // - Half precision for colors and scalars
-// - Early squared-distance rejection
+// - Early rejection of pixels beyond the rim's outer edge
 // - clip() instead of discard
 // - Constant buffer for globals
 // - Simplified fragment shader logic
 // - Reduced redundant calculations
-// - FIXED: Proper pixel size calculation for orthographic and perspective cameras
+// - Proper pixel size calculation for orthographic and perspective cameras
+// - Rim anti-aliasing derived per-pixel from fwidth() of the signed distance, keeping it one pixel wide even at shallow, foreshortened viewing angles
+// - Quad margin grown per plane axis at that axis's own screen-pixel density, so a foreshortened view never clips the rim at the quad edge
 
 Shader "Hidden/Physics2D/SDF_Point"
 {
@@ -80,14 +82,13 @@ Shader "Hidden/Physics2D/SDF_Point"
                 float4 vertex   : POSITION;
             };
 
-            // OPTIMIZED: Use half precision for colors and scalars
+            // Only the SDF position interpolates; per-instance values are flat (nointerpolation) so they cost no per-pixel interpolation.
             struct fragInput
             {
-                float4 vertex       : SV_POSITION;
-                float4 position     : TEXCOORD0;
-                half4 color         : COLOR;
-                half thickness      : THICKNESS;
-            }; 
+                float4 vertex                       : SV_POSITION;
+                float2 position                     : TEXCOORD0;
+                nointerpolation half4 color         : COLOR;
+            };
 
             struct pointElement
             {
@@ -97,7 +98,7 @@ Shader "Hidden/Physics2D/SDF_Point"
                 float4 color;
             };
 
-            // OPTIMIZED: Use cbuffer for better constant packing
+            // Use cbuffer for better constant packing
             cbuffer ShaderConstants
             {
                 int transform_plane;
@@ -105,6 +106,24 @@ Shader "Hidden/Physics2D/SDF_Point"
 
             StructuredBuffer<pointElement> element_buffer;
             float4x4 transform_plane_matrix;
+
+            // Projects a point in the element's 2D plane space through the active transform plane to clip space.
+            float4 projectToClip(float2 p, float depth)
+            {
+                float4 transformed = float4(p, depth, 1.0);
+                if (transform_plane == 3)
+                    transformed = mul(transform_plane_matrix, transformed);
+                else
+                    transformed = transformPlaneSwizzle(transformed, transform_plane);
+
+                return UnityObjectToClipPos(transformed);
+            }
+
+            // Screen position in pixels of a clip-space position.
+            float2 clipToScreenPixels(float4 clip_pos)
+            {
+                return (clip_pos.xy / clip_pos.w) * (_ScreenParams.xy * 0.5);
+            }
             
             fragInput vert(const vertexInput input, const uint instance_id: SV_InstanceID)
             {
@@ -112,79 +131,55 @@ Shader "Hidden/Physics2D/SDF_Point"
 
                 const pointElement element = element_buffer[instance_id];
 
-                // Frag position.
-                const float4 local_mesh_vertex = input.vertex;
-                output.position = local_mesh_vertex;
-                
+                // Unit quad corner, independent of the mesh's authored extents; the fragment position is written once the quad is grown below.
+                const float2 unit_corner = sign(input.vertex.xy);
+
                 // Color.
                 output.color = half4(element.color);
 
                 const float radius = element.radius;
                 const float2 position = element.position;
 
+                // The rim of the disc the fragment draws sits at this radius in the quad's normalized space.
+                const float ring_radius = 0.9;
+
+                // Project the point center: the perspective pixel size needs the view depth, and the per-axis pixel densities below need its screen position.
+                const float4 center_clip = projectToClip(position, element.depth);
+
                 float pixel_size;
-                float pixel_scaling;
-
-                if (transform_plane == 3)
+                if (unity_OrthoParams.w == 1.0f) // Orthographic
                 {
-                    // For a custom-plane matrix the matrix scale would inflate a pixel-sized quad.
-                    // Compute pixel_size from the projected centre point (pre-matrix), then
-                    // pre-divide by matrix_scale so the matrix multiply restores it to the
-                    // intended pixel footprint regardless of viewing angle.
-                    const float matrix_scale = 0.5 * (length(transform_plane_matrix[0].xyz) + length(transform_plane_matrix[1].xyz));
-
-                    // Project the centre through the full matrix to get the correct clip depth.
-                    float4 centre_world = mul(transform_plane_matrix, float4(position.xy, element.depth, 1.0));
-                    float4 centre_clip  = UnityObjectToClipPos(centre_world);
-
-                    if (unity_OrthoParams.w == 1.0f) // Orthographic
-                    {
-                        pixel_size   = unity_OrthoParams.x / (_ScreenParams.y * 0.5);
-                        pixel_scaling = 1.0f / 1.2f;
-                    }
-                    else // Perspective
-                    {
-                        pixel_size   = abs(centre_clip.w / (_ScreenParams.y * UNITY_MATRIX_P[1][1] * 0.5));
-                        pixel_scaling = 1.2f;
-                    }
-
-                    // Build quad sized in pixels, then shrink by matrix_scale so the
-                    // subsequent mul(matrix) inflates it back to exactly pixel_size * radius px.
-                    const float scaling = radius * pixel_size / matrix_scale;
-                    const float2 p = (local_mesh_vertex.xy * scaling.xx) + position.xy;
-
-                    float4 transformed = mul(transform_plane_matrix, float4(p.xy, element.depth, local_mesh_vertex.w));
-                    output.vertex    = UnityObjectToClipPos(transformed);
-                    output.thickness = half((pixel_size / scaling) * pixel_scaling);
+                    // For orthographic projection, pixel size is constant
+                    // unity_OrthoParams.x is the camera's orthographic size (half-height)
+                    pixel_size = unity_OrthoParams.x / (_ScreenParams.y * 0.5);
                 }
-                else
+                else // Perspective
                 {
-                    // Planes 0/1/2: no matrix scale, original approach is correct.
-                    if (unity_OrthoParams.w == 1.0f) // Orthographic
-                    {
-                        pixel_size   = unity_OrthoParams.x / (_ScreenParams.y * 0.5);
-                        pixel_scaling = 1.0f / 1.2f;
-                    }
-                    else // Perspective — approximate from centre, corrected below.
-                    {
-                        const float4 approx_clip = UnityObjectToClipPos(float4(position.xy, element.depth, 1.0));
-                        pixel_size   = abs(approx_clip.w / (_ScreenParams.y * UNITY_MATRIX_P[1][1] * 0.5));
-                        pixel_scaling = 1.2f;
-                    }
-
-                    const float scaling = radius * pixel_size;
-                    const float2 p = (local_mesh_vertex.xy * scaling.xx) + position.xy;
-
-                    float4 transformed = transformPlaneSwizzle(float4(p.xy, element.depth, local_mesh_vertex.w), transform_plane);
-                    float4 clipPos     = UnityObjectToClipPos(transformed);
-
-                    // Correct pixel_size now that we have the real clip depth.
-                    if (unity_OrthoParams.w != 1.0f)
-                        pixel_size = abs(clipPos.w / (_ScreenParams.y * UNITY_MATRIX_P[1][1] * 0.5));
-
-                    output.vertex    = clipPos;
-                    output.thickness = half((pixel_size / scaling) * pixel_scaling);
+                    // For perspective, pixel size increases with distance from camera
+                    // center_clip.w is the view-space depth (distance from camera)
+                    // UNITY_MATRIX_P[1][1] is 1/tan(fov/2) for vertical FOV
+                    pixel_size = abs(center_clip.w / (_ScreenParams.y * UNITY_MATRIX_P[1][1] * 0.5));
                 }
+
+                // Quad sized in pixels.
+                const float scaling = radius * pixel_size;
+
+                // Screen-pixel density along each plane axis, stepping one normalized quad unit: a shallow viewing angle foreshortens an axis, so covering the rim's screen pixels there takes a larger margin in normalized units.
+                // Perspective makes the near side of a shape denser than the far side, so sample both signed directions and keep the smaller density.
+                const float2 screen_center = clipToScreenPixels(center_clip);
+                const float2 step_x = float2(scaling, 0.0);
+                const float2 step_y = float2(0.0, scaling);
+                const float density_x = min(length(clipToScreenPixels(projectToClip(position + step_x, element.depth)) - screen_center), length(clipToScreenPixels(projectToClip(position - step_x, element.depth)) - screen_center));
+                const float density_y = min(length(clipToScreenPixels(projectToClip(position + step_y, element.depth)) - screen_center), length(clipToScreenPixels(projectToClip(position - step_y, element.depth)) - screen_center));
+
+                // Grow the quad by two pixels beyond the rim, per axis at that axis's own pixel density, so its anti-aliasing never clips at the quad edge. The density floor keeps the exactly-edge-on case finite.
+                const float margin_pixels = 2.0;
+                const float2 margin = margin_pixels / max(float2(density_x, density_y), 1e-4);
+                const float2 corner = unit_corner * (ring_radius + margin);
+                output.position = corner;
+
+                const float2 p = (corner * scaling) + position.xy;
+                output.vertex = projectToClip(p, element.depth);
                 
                 return output;
             }
@@ -194,28 +189,19 @@ Shader "Hidden/Physics2D/SDF_Point"
                 const float radius = 0.9;
                 
                 // Distance to point circumference.
-                const float2 w = input.position.xy;
-                const float dw_sq = dot(w, w);
-                
-                const float thickness = input.thickness;
-                const float max_dist = radius + thickness;
-                
-                // OPTIMIZED: Early rejection with squared distance
-                clip(max_dist * max_dist - dw_sq);
-                
-                // Now compute actual distance
-                const float dw = sqrt(dw_sq);
-                
+                const float dw = length(input.position.xy);
+
+                // Screen-space derivative of the distance field: one screen pixel expressed in distance-field units at this pixel. Deriving the rim's anti-aliasing from this keeps it one pixel wide even under a foreshortened, shallow viewing angle, where a single screen pixel covers an anisotropic footprint in local space.
+                const float fw = max(fwidth(dw), 1e-5);
+
+                // Reject pixels beyond the rim's anti-aliased edge.
+                clip(radius + fw - dw);
+
                 half4 color = input.color;
-                
-                // OPTIMIZED: Simplified logic - calculate distance and alpha in one path
-                const float dist = abs(dw - radius);
-                
-                // If inside the radius, alpha stays at 1.0
-                // If outside, blend based on distance
-                const float alpha_mult = (dw >= radius) ? smoothstep(thickness, 0.0, dist) : 1.0;
-                color.a *= alpha_mult;
-                
+
+                // Solid disc with one pixel of anti-aliasing at the rim (a coverage approximation).
+                color.a *= saturate((radius - dw) / fw + 0.5);
+
                 return color;
             }
             

@@ -13,7 +13,7 @@
 #pragma kernel batchMain SKIN_NORM SKIN_TANG BATCH_BLENDSHAPE
 
 #include "HLSLSupport.cginc"
-#include "Internal-Skinning-Util.cginc"
+#include_with_pragmas "Internal/Internal-Skinning-Util.cginc"
 
 #define COPY_BATCH_SIZE 8
 #define BLENDSHAPE_BATCH_SIZE 8

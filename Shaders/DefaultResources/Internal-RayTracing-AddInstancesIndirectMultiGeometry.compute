@@ -4,6 +4,17 @@
 
 #pragma only_renderers d3d11 xboxseries ps5 vulkan
 
+static uint2 kInvalidBlasId = uint2(0xFFFFFFFF, 0xFFFFFFFF);
+
+cbuffer InstanceDescTemplate
+{
+    uint InstanceID;                // Custom index of the first instance. Each thread adds its own instance offset to it.
+    uint InstanceMask;              // Only the lowest 8 bits are used.
+    uint InstanceFlags;             // Native instance flags. The backend has already translated them to the values the graphics API expects.
+    uint HitGroupIndex;             // Contribution to the hit group index of the first material. The per instance material index is added to it.
+    uint2 AccelerationStructureId;  // Unused here: this shader picks the acceleration structure of each instance from the BLASes buffer.
+};
+
 #if defined(SHADER_API_PS5)
 struct InstanceDesc
 {
@@ -16,25 +27,10 @@ struct InstanceDesc
     uint Kind;
     uint Padding1;
 };
-
-cbuffer InstanceDescTemplate
-{
-    uint2 BVH;
-    uint InstanceFlagsAndMask;
-    uint InstanceID;
-    uint HitGroupIndex;
-};
 #else
 struct InstanceDesc
 {
     float4x3 Transform;
-    uint InstanceIDAndMask;
-    uint HitGroupIndexAndFlags;
-    uint2 AccelerationStructureGPUVA;
-};
-
-cbuffer InstanceDescTemplate
-{
     uint InstanceIDAndMask;
     uint HitGroupIndexAndFlags;
     uint2 AccelerationStructureGPUVA;
@@ -92,6 +88,16 @@ void main(uint3 threadID : SV_DispatchThreadID)
     }
 
     isValidInstance = isValidInstance && (threadID.x < indirectInstanceCount) && (instanceIndex < InstanceDataInstanceCount);
+    
+    uint2 blas = uint2(0, 0);
+
+    if (isValidInstance)
+    {
+        uint blasIndex = min(InstanceData.Load(instanceIndex * InstanceDataByteSize + GeometryIndexByteOffset), GeometryCount - 1);
+
+        blas = BLASes[blasIndex];
+        isValidInstance = !all(blas == kInvalidBlasId);
+    }
 
 #if defined(SHADER_API_PS5)
     if (isValidInstance)
@@ -99,7 +105,6 @@ void main(uint3 threadID : SV_DispatchThreadID)
         uint instanceDataAddress = instanceIndex * InstanceDataByteSize;
 
         uint instanceMatrixAddress = instanceDataAddress + LocalToWorldByteOffset;
-        uint instanceGeometryIndexAddress = instanceDataAddress + GeometryIndexByteOffset;
         uint instanceMaterialIndexAddress = instanceDataAddress + MaterialIndexByteOffset;
 
         float4x4 srcInstanceMatrix;
@@ -114,14 +119,13 @@ void main(uint3 threadID : SV_DispatchThreadID)
         dstInstanceMatrix[1].w = dstInstanceMatrix[1].w - RelativeOrigin.y;
         dstInstanceMatrix[2].w = dstInstanceMatrix[2].w - RelativeOrigin.z;
 
-        uint blasIndex = min(InstanceData.Load(instanceGeometryIndexAddress), GeometryCount - 1);
         uint materialIndex = min(InstanceData.Load(instanceMaterialIndexAddress), MaterialCount - 1);
 
         instanceDesc.Transform = dstInstanceMatrix;
-        instanceDesc.InstanceFlagsAndMask = InstanceFlagsAndMask;
+        instanceDesc.InstanceFlagsAndMask = (InstanceFlags & 0x00FFFFFF) | ((InstanceMask & 0xFF) << 24);
         instanceDesc.InstanceID = InstanceID + threadID.x;
         instanceDesc.HitGroupIndex = HitGroupIndex + materialIndex;
-        instanceDesc.BVH = BLASes[blasIndex];
+        instanceDesc.BVH = blas;
         instanceDesc.Padding0 = 0;
         instanceDesc.Kind = 0;
         instanceDesc.Padding1 = 0;
@@ -143,7 +147,6 @@ void main(uint3 threadID : SV_DispatchThreadID)
         uint instanceDataAddress = instanceIndex * InstanceDataByteSize;
 
         uint instanceMatrixAddress = instanceDataAddress + LocalToWorldByteOffset;
-        uint instanceGeometryIndexAddress = instanceDataAddress + GeometryIndexByteOffset;
         uint instanceMaterialIndexAddress = instanceDataAddress + MaterialIndexByteOffset;
 
         float4x3 instanceMatrix;
@@ -154,19 +157,12 @@ void main(uint3 threadID : SV_DispatchThreadID)
 
         instanceMatrix[3].xyz = instanceMatrix[3].xyz - RelativeOrigin.xyz;
 
-        uint blasIndex = min(InstanceData.Load(instanceGeometryIndexAddress), GeometryCount - 1);
         uint materialIndex = min(InstanceData.Load(instanceMaterialIndexAddress), MaterialCount - 1);
 
-        // InstanceID and Mask are packed together into 32 bits - first 24 bits for InstanceID and last 8 bits for Mask.
-        uint instanceID = (InstanceIDAndMask + threadID.x) & 0x00FFFFFF;
-
-        // Start HitGroupIndex and Flags are packed together into 32 bits - first 24 bits for (base) HitGroupIndex and last 8 bits for instance Flags.
-        uint hitGroupIndex = (HitGroupIndexAndFlags + materialIndex) & 0x00FFFFFF;
-
         instanceDesc.Transform = instanceMatrix;
-        instanceDesc.InstanceIDAndMask = (InstanceIDAndMask & 0xFF000000) | instanceID;
-        instanceDesc.HitGroupIndexAndFlags = (HitGroupIndexAndFlags & 0xFF000000) | hitGroupIndex;
-        instanceDesc.AccelerationStructureGPUVA = BLASes[blasIndex];
+        instanceDesc.InstanceIDAndMask = ((InstanceID + threadID.x) & 0x00FFFFFF) | ((InstanceMask & 0xFF) << 24);
+        instanceDesc.HitGroupIndexAndFlags = ((HitGroupIndex + materialIndex) & 0x00FFFFFF) | ((InstanceFlags & 0xFF) << 24);
+        instanceDesc.AccelerationStructureGPUVA = blas;
     }
     else
     {

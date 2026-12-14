@@ -18,11 +18,15 @@ SubShader {
     Cull Off ZWrite Off
 
     CGINCLUDE
+    #pragma multi_compile_fragment _ PRE_EXPOSE_SKY
     #include "UnityCG.cginc"
 
     half4 _Tint;
     half _Exposure;
     float _Rotation;
+#ifdef PRE_EXPOSE_SKY
+    sampler2D _ExposureMultiplierTexture;
+#endif // PRE_EXPOSE_SKY
 
     float3 RotateAroundYInDegrees (float3 vertex, float degrees)
     {
@@ -57,6 +61,9 @@ SubShader {
     {
         half4 tex = tex2D (smp, i.texcoord);
         half3 c = DecodeHDR (tex, smpDecode);
+#ifdef PRE_EXPOSE_SKY
+        c *= tex2D(_ExposureMultiplierTexture, float2(0, 0)).x;
+#endif // PRE_EXPOSE_SKY
         c = c * _Tint.rgb * unity_ColorSpaceDouble.rgb;
         c *= _Exposure;
         return half4(c, 1);

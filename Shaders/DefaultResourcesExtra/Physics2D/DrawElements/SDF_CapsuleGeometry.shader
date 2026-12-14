@@ -24,7 +24,7 @@
 // The above notice is included due to a significant portion of the following shader code
 // coming from Box2D.
 //
-// OPTIMIZED VERSION - Key improvements:
+// Key improvements:
 // - Packed boolean flags (40 bytes -> 32 bytes interpolators)
 // - Hardware reciprocal for division operations
 // - Half precision for colors and scalars
@@ -33,7 +33,9 @@
 // - Constant buffer for shader globals
 // - Simplified math operations
 // - Reduced branching
-// - FIXED: Proper pixel size calculation for orthographic and perspective cameras
+// - Stroke width and anti-aliased edge derived per-pixel from fwidth() of the signed distance, keeping both a constant screen size even at shallow, foreshortened viewing angles
+// - Quad grown per-instance by the stroke plus one pixel of AA, per local axis at that axis's own screen-pixel density, so no thickness or viewing angle clips the stroke at the quad edge
+// - Quad short axis sized to the capsule radius rather than the full unit quad, cutting wasted fragments on long capsules
 
 Shader "Hidden/Physics2D/SDF_CapsuleGeometry"
 {
@@ -86,19 +88,15 @@ Shader "Hidden/Physics2D/SDF_CapsuleGeometry"
                 float4 vertex   : POSITION;
             };
 
-            // OPTIMIZED: Reduced from ~40 bytes to 32 bytes of interpolated data
-            // - Packed 3 bools into single uint (bits 0-2)
-            // - Used half precision for colors and scalars
+            // Only the SDF position interpolates; per-instance values are flat (nointerpolation) so they cost no per-pixel interpolation.
             struct fragInput
             {
-                float4 vertex       : SV_POSITION;
-                float4 position     : TEXCOORD0;
-                half4 color         : COLOR;
-                half4 fillColor     : FILLCOLOR;
-                half length         : LENGTH;
-                half thickness      : THICKNESS;
-                uint flags          : FLAGS;  // drawOutline (bit 0), drawOrientation (bit 1), drawInterior (bit 2)
-            }; 
+                float4 vertex                       : SV_POSITION;
+                float2 position                     : TEXCOORD0;
+                nointerpolation half4 color         : COLOR;
+                nointerpolation half length         : TEXCOORD1;
+                nointerpolation uint flags          : TEXCOORD2;  // drawOutline (bit 0), drawOrientation (bit 1), drawInterior (bit 2)
+            };
 
             struct capsuleGeometryElement
             {
@@ -110,7 +108,7 @@ Shader "Hidden/Physics2D/SDF_CapsuleGeometry"
                 float4 color;
             };
 
-            // OPTIMIZED: Use cbuffer for better constant packing
+            // Use cbuffer for better constant packing
             cbuffer ShaderConstants
             {
                 float thickness;
@@ -120,6 +118,24 @@ Shader "Hidden/Physics2D/SDF_CapsuleGeometry"
 
             StructuredBuffer<capsuleGeometryElement> element_buffer;
             float4x4 transform_plane_matrix;
+
+            // Projects a point in the element's 2D plane space through the active transform plane to clip space.
+            float4 projectToClip(float2 p, float depth)
+            {
+                float4 transformed = float4(p, depth, 1.0);
+                if (transform_plane == 3)
+                    transformed = mul(transform_plane_matrix, transformed);
+                else
+                    transformed = transformPlaneSwizzle(transformed, transform_plane);
+
+                return UnityObjectToClipPos(transformed);
+            }
+
+            // Screen position in pixels of a clip-space position.
+            float2 clipToScreenPixels(float4 clip_pos)
+            {
+                return (clip_pos.xy / clip_pos.w) * (_ScreenParams.xy * 0.5);
+            }
             
             fragInput vert(const vertexInput input, const uint instance_id: SV_InstanceID)
             {
@@ -127,32 +143,20 @@ Shader "Hidden/Physics2D/SDF_CapsuleGeometry"
 
                 const capsuleGeometryElement element = element_buffer[instance_id];
 
-                // Frag position.
-                const float4 local_mesh_vertex = input.vertex;
-                output.position = local_mesh_vertex;
+                // Unit quad corner, independent of the mesh's authored extents; the fragment position is written once the quad is grown below.
+                const float2 unit_corner = sign(input.vertex.xy);
 
                 // Fill flags.
                 bool drawOutline = isOutlineFill(element.fillOptions);
                 bool drawOrientation = isOrientationFill(element.fillOptions);
                 bool drawInterior = isInteriorFill(element.fillOptions);
                 
-                // OPTIMIZED: Pack flags into single uint
+                // Pack flags into single uint
                 // bit 0: drawOutline, bit 1: drawOrientation, bit 2: drawInterior
                 output.flags = (drawOutline ? 0x1 : 0) | (drawOrientation ? 0x2 : 0) | (drawInterior ? 0x4 : 0);
                 
-                // Color.
+                // Color; the interior fill color is derived in the fragment stage from this and the fill flags.
                 output.color = half4(element.color);
-                if (drawInterior)
-                {
-                    if (drawOutline)
-                        output.fillColor = half4(element.color.rgb, element.color.a * fillAlpha);
-                    else
-                        output.fillColor = half4(element.color);
-                }
-                else
-                {
-                    output.fillColor = half4(0, 0, 0, 0);
-                }
                 
                 // Length.
                 const float line_length = element.length;
@@ -167,58 +171,32 @@ Shader "Hidden/Physics2D/SDF_CapsuleGeometry"
                 const float4 xf = element.transform;
                 const float c = xf.z;
                 const float s = xf.w;
-                
-                const float2 p = local_mesh_vertex.xy * scale.xx;
+
+                // Project the capsule center: the per-axis pixel densities below need its screen position.
+                const float2 screen_center = clipToScreenPixels(projectToClip(xf.xy, element.depth));
+
+                // Screen-pixel density along each local axis, stepping one SDF unit: a shallow viewing angle foreshortens an axis, so covering the stroke's screen pixels there takes a larger margin in local units.
+                // Perspective makes the near side of a shape denser than the far side, so sample both signed directions and keep the smaller density.
+                const float2 step_x = float2(c, s) * scale;
+                const float2 step_y = float2(-s, c) * scale;
+                const float density_x = min(length(clipToScreenPixels(projectToClip(xf.xy + step_x, element.depth)) - screen_center), length(clipToScreenPixels(projectToClip(xf.xy - step_x, element.depth)) - screen_center));
+                const float density_y = min(length(clipToScreenPixels(projectToClip(xf.xy + step_y, element.depth)) - screen_center), length(clipToScreenPixels(projectToClip(xf.xy - step_y, element.depth)) - screen_center));
+
+                // Grow the quad by the stroke half-width plus a pixel of anti-aliasing, per axis at that axis's own pixel density; the short axis only needs the capsule radius, not the full unit quad. The density floor keeps the exactly-edge-on case finite.
+                const float margin_pixels = max(0.5 * thickness, 0.5) + 1.0;
+                const float2 margin = margin_pixels / max(float2(density_x, density_y), 1e-4);
+                const float2 corner = unit_corner * (float2(1.0, radius / scale) + margin);
+                output.position = corner;
+
+                // Transform the grown corner.
+                const float2 p = corner * scale;
                 const float2 p_rot = float2(c * p.x - s * p.y, s * p.x + c * p.y) + xf.xy;
-
-                // Calculate transformed (plane) vertex.
-                float4 transformed = float4(p_rot.xy, element.depth, local_mesh_vertex.w);
-                if (transform_plane == 3)
-                    transformed = mul(transform_plane_matrix, transformed);
-                else
-                    transformed = transformPlaneSwizzle(transformed, transform_plane);
-                
-                // Get clip position first
-                float4 clipPos = UnityObjectToClipPos(transformed);
-                
-                float pixel_size;
-                float pixel_scaling;
-                if (unity_OrthoParams.w == 1.0f) // Orthographic
-                {
-                    // For orthographic projection, pixel size is constant
-                    // unity_OrthoParams.x is the camera's orthographic size (half-height)
-                    pixel_size = unity_OrthoParams.x / (_ScreenParams.y * 0.5);
-
-                    // No scaling.
-                    pixel_scaling = 1.0f / 1.2f;
-                }
-                else // Perspective
-                {
-                    // For perspective, pixel size increases with distance from camera
-                    // clipPos.w is the view-space depth (distance from camera)
-                    // UNITY_MATRIX_P[1][1] is 1/tan(fov/2) for vertical FOV
-                    pixel_size = abs(clipPos.w / (_ScreenParams.y * UNITY_MATRIX_P[1][1] * 0.5));
-
-                    // Mesh extents scaling.
-                    pixel_scaling = 1.2f;
-                }
-
-                // Thickness.
-                // When transform_plane == 3 the matrix may encode a world-space scale that
-                // changes the apparent size of the geometry.  Compensate by dividing it back
-                // out so the normalised-quad thickness stays constant.
-                const float matrix_scale = (transform_plane == 3)
-                    ? 0.5 * (length(transform_plane_matrix[0].xyz) + length(transform_plane_matrix[1].xyz))
-                    : 1.0;
-                output.thickness = half(thickness * (pixel_size / (scale * matrix_scale)) * pixel_scaling);
-
-                // Transformed vertex.
-                output.vertex = clipPos;
+                output.vertex = projectToClip(p_rot, element.depth);
                 
                 return output;
             }
 
-            // OPTIMIZED: Use hardware reciprocal instead of division
+            // Use hardware reciprocal instead of division
             float4 blend_colors(float4 front, float4 back)
             {
                 const float3 c_src = front.rgb;
@@ -229,7 +207,7 @@ Shader "Hidden/Physics2D/SDF_CapsuleGeometry"
                 float3 c_out = c_src * alpha_src + c_dst * alpha_dst * (1.0 - alpha_src);
                 float alpha_out = alpha_src + alpha_dst * (1.0 - alpha_src);
                 
-                // OPTIMIZED: Use rcp instead of division
+                // Use rcp instead of division
                 const float inv_alpha = rcp(alpha_out);
                 c_out = c_out * inv_alpha;
 
@@ -238,15 +216,15 @@ Shader "Hidden/Physics2D/SDF_CapsuleGeometry"
             
             half4 frag(const fragInput input) : SV_Target
             {
-                // OPTIMIZED: Unpack flags
+                // Unpack flags
                 const bool drawOutline = (input.flags & 0x1) != 0;
                 const bool drawOrientation = (input.flags & 0x2) != 0;
                 const bool drawInterior = (input.flags & 0x4) != 0;
                 
-                // OPTIMIZED: Simplified radius calculation
+                // Simplified radius calculation
                 const float radius = 1.0 - 0.5 * input.length;
 
-                // OPTIMIZED: Precompute half length
+                // Precompute half length
                 const float half_len = 0.5 * input.length;
                 const float2 v1 = float2(-half_len, 0);
                 const float2 v2 = float2(half_len, 0);
@@ -256,40 +234,44 @@ Shader "Hidden/Physics2D/SDF_CapsuleGeometry"
                 const float2 w = input.position - v1;
                 const float we = dot(w, e);
                 
-                // OPTIMIZED: Use hardware reciprocal instead of division
+                // Use hardware reciprocal instead of division
                 const float ee = dot(e, e);
                 const float inv_ee = rcp(ee);
                 const float t = clamp(we * inv_ee, 0.0, 1.0);
                 const float2 b = w - e * t;
                 
-                // OPTIMIZED: Calculate distance with early rejection using squared distance
-                const float dw_sq = dot(b, b);
-                const float thickness = input.thickness;
-                const float max_dist = radius + thickness;
-                
-                // OPTIMIZED: Use clip() for better GPU scheduling, check squared distance first
-                clip(max_dist * max_dist - dw_sq);
-                
-                // Now compute actual distance (only for pixels that pass early rejection)
-                const float dw = sqrt(dw_sq);
+                const float dw = length(b);
 
-                // If filled, roll the fill alpha down at the border.
+                // One screen pixel expressed in distance-field units, measured along the distance gradient from the position's screen-space derivatives. This keeps the stroke width and its anti-aliased edge a constant screen size at any viewing angle. Differencing the distance itself (fwidth) would cancel to zero where a pixel quad straddles the fold at the spine or the stroke centerline, leaving gaps; the analytic gradient is immune to that. The spine and rim distances share this gradient.
+                const float2 gradient = b / max(dw, 1e-6);
+                const float fw = max(abs(dot(ddx(input.position), gradient)) + abs(dot(ddy(input.position), gradient)), 1e-5);
+
+                // Stroke half-width in screen pixels, floored at half a pixel so a hairline stays a solid pixel wide.
+                const float halfwidth = max(0.5 * thickness, 0.5) * fw;
+
+                // Reject pixels beyond the stroke's outer anti-aliased edge.
+                clip(radius + halfwidth + fw - dw);
+
+                // If filled, fill the interior with one pixel of anti-aliasing at the edge; the fill is the instance color, faded by fillAlpha when an outline distinguishes it.
                 half4 interior = half4(0, 0, 0, 0);
                 if (drawInterior)
-                    interior = half4(input.fillColor.rgb, input.fillColor.a * smoothstep(radius + thickness, radius, dw));
+                {
+                    const half fill_alpha = drawOutline ? half(input.color.a * fillAlpha) : input.color.a;
+                    interior = half4(input.color.rgb, fill_alpha * saturate((radius - dw) / fw + 0.5));
+                }
 
-                // Roll the border alpha down from 1 to 0 across the border thickness.
+                // Solid stroke core with one pixel of anti-aliasing at the stroke edge (a coverage approximation).
                 half4 outline = half4(0, 0, 0, 0);
                 if (drawOutline)
                 {
                     // SDF union of capsule and line segment.
                     const float dc = abs(dw - radius);
-                    
-                    // OPTIMIZED: Use select/lerp instead of conditional min
+
+                    // Use select/lerp instead of conditional min
                     const float distance = drawOrientation ? min(dw, dc) : dc;
-                    
+
                     const half4 outline_color = input.color;
-                    outline = half4(outline_color.rgb, outline_color.a * smoothstep(thickness, 0.0, distance));
+                    outline = half4(outline_color.rgb, outline_color.a * saturate((halfwidth - distance) / fw + 0.5));
                 }
                 
                 return blend_colors(outline, interior);
