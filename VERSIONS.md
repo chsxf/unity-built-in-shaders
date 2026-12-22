@@ -1,3 +1,4 @@
+* Version 6000.7.1f1: https://download.unity3d.com/download_unity/d6f3d73be958/builtin_shaders-6000.7.1f1.zip
 * Version 6000.7.0f1: https://download.unity3d.com/download_unity/ea2b73bb28cf/builtin_shaders-6000.7.0f1.zip
 * Version 6000.6.12f1: https://download.unity3d.com/download_unity/ab2f669eaf9f/builtin_shaders-6000.6.12f1.zip
 * Version 6000.6.11f1: https://download.unity3d.com/download_unity/34837772f4f8/builtin_shaders-6000.6.11f1.zip
